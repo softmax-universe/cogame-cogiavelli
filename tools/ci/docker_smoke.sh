@@ -202,7 +202,7 @@ if [ "$(uname -s)" = "Linux" ]; then
 fi
 if [ -n "${COWORLD_LLM_ENDPOINT:-}" ]; then
   game_env+=(-e "COWORLD_LLM_ENDPOINT=${COWORLD_LLM_ENDPOINT}")
-  game_env+=(-e "COWORLD_LLM_MODEL=${COWORLD_LLM_MODEL:-anthropic/claude-haiku-4.5}")
+  game_env+=(-e "COWORLD_LLM_MODEL=${COWORLD_LLM_MODEL:-anthropic/claude-haiku-5.5}")
   echo "COWORLD_LLM_ENDPOINT present: using configured LLM endpoint"
 elif [ -n "${ANTHROPIC_API_KEY:-}" ]; then
   game_env+=(-e "ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}")
