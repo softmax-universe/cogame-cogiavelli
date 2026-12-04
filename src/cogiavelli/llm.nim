@@ -726,6 +726,7 @@ proc ordersPrompt*(sim: Sim, seat: int, prompt: string): string =
     "- spend: optional (default []), <= " & $MaxSpendEntries & " entries of " &
     "{\"action\":\"gift|bribe_disband|bribe_buy|defend|assassinate\"," &
     "\"target\":\"<POWER or unit like A ROM>\",\"amount\":<int>} " &
+    "Omit the entry to spend nothing. Every entry spends a positive integer amount. " &
     "(target is an exact power name VENICE|MILAN|FLORENCE|PAPACY|NAPLES|TURK for gift/assassinate, " &
     "an enemy unit for bribe_*, or your own unit for defend; assassinate amount is " &
     $AssassinMin & ".." & $AssassinMax & ").\n" &
@@ -1053,14 +1054,31 @@ proc requestFor(client: LlmClient, sim: Sim, phase: PhaseKind, system, user: str
         var orders: seq[string]
         for unit in sim.myUnits(sim.powerOf[slot]):
           orders.add(legalOrders(sim.board, unit.province))
+        var rivals, ownUnits, foreignUnits: seq[string]
+        for power in 0 ..< Powers:
+          if power != sim.powerOf[slot]: rivals.add(PowerNames[power])
+        for unit in sim.board.units:
+          if unit.power == sim.powerOf[slot]: ownUnits.add(unitText(unit))
+          else: foreignUnits.add(unitText(unit))
+        var spends = newJArray()
+        for kind in SpendKind:
+          let targets = case kind
+            of spGift, spAssassinate: rivals
+            of spBribeDisband, spBribeBuy: foreignUnits
+            of spDefend: ownUnits
+          if targets.len == 0: continue
+          let lo = if kind == spAssassinate: AssassinMin else: 1
+          let hi = if kind == spAssassinate: AssassinMax else: 999
+          spends.add(%*{"type": "object", "additionalProperties": false,
+            "required": ["action", "target", "amount"], "properties": {
+              "action": {"type": "string", "enum": [$kind]},
+              "target": {"type": "string", "enum": targets},
+              "amount": {"type": "integer", "minimum": lo, "maximum": hi}}})
         var item = %*{"type": "string"}
         if orders.len > 0: item["enum"] = %orders
         let schema = %*{"type": "object", "additionalProperties": false, "required": ["orders"],
           "properties": {"orders": {"type": "array", "items": item},
-            "spend": {"type": "array", "items": {"type": "object", "additionalProperties": false,
-              "required": ["action", "target", "amount"], "properties": {
-                "action": {"type": "string", "enum": ["gift", "bribe_disband", "bribe_buy", "defend", "assassinate"]},
-                "target": {"type": "string"}, "amount": {"type": "integer"}}}},
+            "spend": {"type": "array", "maxItems": MaxSpendEntries, "items": {"anyOf": spends}},
             "builds": {"type": "array", "items": {"type": "string"}}, "notes": {"type": "string"}}}
         body["output_config"] = %*{"format": {"type": "json_schema", "schema": schema}}
     headers["anthropic-version"] = AnthropicVersion
