@@ -1034,7 +1034,21 @@ proc requestFor(client: LlmClient, sim: Sim, phase: PhaseKind, system, user: str
     body["model"] = %client.model
     if client.model == "anthropic/claude-haiku-5.5":
       body["thinking"] = %*{"type": "disabled"}
-      if phase != phPress:
+      if phase == phPress:
+        var rivals: seq[string]
+        for power in 0 ..< Powers:
+          if power != sim.powerOf[slot]: rivals.add(PowerNames[power])
+        let letter = %*{"type": "object", "additionalProperties": false, "required": ["to", "text"],
+          "properties": {"to": {"type": "string", "enum": rivals}, "text": {"type": "string"}}}
+        let pledge = %*{"type": "object", "additionalProperties": false, "required": ["kind"],
+          "properties": {"kind": {"type": "string", "enum": ["peace", "support", "keepout"]},
+            "to": {"type": "string"}, "province": {"type": "string"}}}
+        let schema = %*{"type": "object", "additionalProperties": false, "required": ["broadcast"],
+          "properties": {"broadcast": {"type": "string"}, "letters": {"type": "array",
+            "items": letter, "maxItems": MaxLetters}, "pledges": {"type": "array",
+            "items": pledge, "maxItems": MaxPledges}, "notes": {"type": "string"}}}
+        body["output_config"] = %*{"format": {"type": "json_schema", "schema": schema}}
+      else:
         var orders: seq[string]
         for unit in sim.myUnits(sim.powerOf[slot]):
           orders.add(legalOrders(sim.board, unit.province))
