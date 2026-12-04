@@ -695,6 +695,7 @@ proc pressPrompt*(sim: Sim, seat: int, prompt: string): string =
     " chars each, at most one per rival power; [] if none).\n" &
     "- pledges: <= " & $MaxPledges & " nonbinding spectator-tracked promises " &
     "(kind: peace, support, or keepout with \"province\":\"ROM\"; [] if none).\n" &
+    "There are more rivals than pledge slots. Count each promise separately. Address remaining rivals by letter or broadcast.\n" &
     "- notes: private memory for next phase (<= " & $MaxNotesLen & " chars).")
 
 proc ordersPrompt*(sim: Sim, seat: int, prompt: string): string =
@@ -725,6 +726,7 @@ proc ordersPrompt*(sim: Sim, seat: int, prompt: string): string =
     "- spend: optional (default []), <= " & $MaxSpendEntries & " entries of " &
     "{\"action\":\"gift|bribe_disband|bribe_buy|defend|assassinate\"," &
     "\"target\":\"<POWER or unit like A ROM>\",\"amount\":<int>} " &
+    "Omit the entry to spend nothing. Every entry spends a positive integer amount. " &
     "(target is an exact power name VENICE|MILAN|FLORENCE|PAPACY|NAPLES|TURK for gift/assassinate, " &
     "an enemy unit for bribe_*, or your own unit for defend; assassinate amount is " &
     $AssassinMin & ".." & $AssassinMax & ").\n" &
@@ -1014,7 +1016,7 @@ proc executedReply*(event: GameEvent): JsonNode =
 
 # ---- Transport --------------------------------------------------------------
 
-proc requestFor(client: LlmClient, system, user: string, slot: int):
+proc requestFor(client: LlmClient, sim: Sim, phase: PhaseKind, system, user: string, slot: int):
     tuple[url: string, headers: HttpHeaders, body: string] =
   var body = %*{
     "max_tokens": client.maxOutputTokens,
@@ -1032,6 +1034,53 @@ proc requestFor(client: LlmClient, system, user: string, slot: int):
     result.url = client.bedrockUrl()
   elif client.transport == ltSidecar:
     body["model"] = %client.model
+    if client.model == "anthropic/claude-haiku-5.5":
+      body["thinking"] = %*{"type": "disabled"}
+      if phase == phPress:
+        var rivals: seq[string]
+        for power in 0 ..< Powers:
+          if power != sim.powerOf[slot]: rivals.add(PowerNames[power])
+        let letter = %*{"type": "object", "additionalProperties": false, "required": ["to", "text"],
+          "properties": {"to": {"type": "string", "enum": rivals}, "text": {"type": "string"}}}
+        let pledge = %*{"type": "object", "additionalProperties": false, "required": ["kind"],
+          "properties": {"kind": {"type": "string", "enum": ["peace", "support", "keepout"]},
+            "to": {"type": "string"}, "province": {"type": "string"}}}
+        let schema = %*{"type": "object", "additionalProperties": false, "required": ["broadcast"],
+          "properties": {"broadcast": {"type": "string"}, "letters": {"type": "array",
+            "items": letter, "maxItems": MaxLetters}, "pledges": {"type": "array",
+            "items": pledge, "maxItems": MaxPledges}, "notes": {"type": "string"}}}
+        body["output_config"] = %*{"format": {"type": "json_schema", "schema": schema}}
+      else:
+        var orders: seq[string]
+        for unit in sim.myUnits(sim.powerOf[slot]):
+          orders.add(legalOrders(sim.board, unit.province))
+        var rivals, ownUnits, foreignUnits: seq[string]
+        for power in 0 ..< Powers:
+          if power != sim.powerOf[slot]: rivals.add(PowerNames[power])
+        for unit in sim.board.units:
+          if unit.power == sim.powerOf[slot]: ownUnits.add(unitText(unit))
+          else: foreignUnits.add(unitText(unit))
+        var spends = newJArray()
+        for kind in SpendKind:
+          let targets = case kind
+            of spGift, spAssassinate: rivals
+            of spBribeDisband, spBribeBuy: foreignUnits
+            of spDefend: ownUnits
+          if targets.len == 0: continue
+          let lo = if kind == spAssassinate: AssassinMin else: 1
+          let hi = if kind == spAssassinate: AssassinMax else: 999
+          spends.add(%*{"type": "object", "additionalProperties": false,
+            "required": ["action", "target", "amount"], "properties": {
+              "action": {"type": "string", "enum": [$kind]},
+              "target": {"type": "string", "enum": targets},
+              "amount": {"type": "integer", "minimum": lo, "maximum": hi}}})
+        var item = %*{"type": "string"}
+        if orders.len > 0: item["enum"] = %orders
+        let schema = %*{"type": "object", "additionalProperties": false, "required": ["orders"],
+          "properties": {"orders": {"type": "array", "items": item},
+            "spend": {"type": "array", "maxItems": MaxSpendEntries, "items": {"anyOf": spends}},
+            "builds": {"type": "array", "items": {"type": "string"}}, "notes": {"type": "string"}}}
+        body["output_config"] = %*{"format": {"type": "json_schema", "schema": schema}}
     headers["anthropic-version"] = AnthropicVersion
     result.url = client.sidecarEndpoint & "/v1/messages"
   else:
@@ -1108,7 +1157,7 @@ proc decideAll*(
         "no LLM transport configured for non-scripted seat", "")
     let user = if phase == phPress: pressPrompt(sim, seat, prompts[seat])
                else: ordersPrompt(sim, seat, prompts[seat])
-    let request = client.requestFor(systemPrompt(sim, seat, selection), user, seat)
+    let request = client.requestFor(sim, phase, systemPrompt(sim, seat, selection), user, seat)
     modelIndices.add(index)
     batch.post(request.url, request.headers, request.body, $seat)
     if capture:
