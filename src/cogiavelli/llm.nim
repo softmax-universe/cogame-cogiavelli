@@ -1014,7 +1014,7 @@ proc executedReply*(event: GameEvent): JsonNode =
 
 # ---- Transport --------------------------------------------------------------
 
-proc requestFor(client: LlmClient, system, user: string, slot: int):
+proc requestFor(client: LlmClient, sim: Sim, phase: PhaseKind, system, user: string, slot: int):
     tuple[url: string, headers: HttpHeaders, body: string] =
   var body = %*{
     "max_tokens": client.maxOutputTokens,
@@ -1034,6 +1034,20 @@ proc requestFor(client: LlmClient, system, user: string, slot: int):
     body["model"] = %client.model
     if client.model == "anthropic/claude-haiku-5.5":
       body["thinking"] = %*{"type": "disabled"}
+      if phase != phPress:
+        var orders: seq[string]
+        for unit in sim.myUnits(sim.powerOf[slot]):
+          orders.add(legalOrders(sim.board, unit.province))
+        var item = %*{"type": "string"}
+        if orders.len > 0: item["enum"] = %orders
+        let schema = %*{"type": "object", "additionalProperties": false, "required": ["orders"],
+          "properties": {"orders": {"type": "array", "items": item},
+            "spend": {"type": "array", "items": {"type": "object", "additionalProperties": false,
+              "required": ["action", "target", "amount"], "properties": {
+                "action": {"type": "string", "enum": ["gift", "bribe_disband", "bribe_buy", "defend", "assassinate"]},
+                "target": {"type": "string"}, "amount": {"type": "integer"}}}},
+            "builds": {"type": "array", "items": {"type": "string"}}, "notes": {"type": "string"}}}
+        body["output_config"] = %*{"format": {"type": "json_schema", "schema": schema}}
     headers["anthropic-version"] = AnthropicVersion
     result.url = client.sidecarEndpoint & "/v1/messages"
   else:
@@ -1110,7 +1124,7 @@ proc decideAll*(
         "no LLM transport configured for non-scripted seat", "")
     let user = if phase == phPress: pressPrompt(sim, seat, prompts[seat])
                else: ordersPrompt(sim, seat, prompts[seat])
-    let request = client.requestFor(systemPrompt(sim, seat, selection), user, seat)
+    let request = client.requestFor(sim, phase, systemPrompt(sim, seat, selection), user, seat)
     modelIndices.add(index)
     batch.post(request.url, request.headers, request.body, $seat)
     if capture:
