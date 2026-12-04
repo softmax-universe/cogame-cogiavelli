@@ -695,6 +695,7 @@ proc pressPrompt*(sim: Sim, seat: int, prompt: string): string =
     " chars each, at most one per rival power; [] if none).\n" &
     "- pledges: <= " & $MaxPledges & " nonbinding spectator-tracked promises " &
     "(kind: peace, support, or keepout with \"province\":\"ROM\"; [] if none).\n" &
+    "There are more rivals than pledge slots. Count each promise separately. Address remaining rivals by letter or broadcast.\n" &
     "- notes: private memory for next phase (<= " & $MaxNotesLen & " chars).")
 
 proc ordersPrompt*(sim: Sim, seat: int, prompt: string): string =

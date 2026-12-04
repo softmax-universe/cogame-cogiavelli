@@ -8,11 +8,11 @@ block:
   putEnv("ANTHROPIC_API_KEY", "local-key-must-not-be-used")
   let client = newLlmClient(GameConfig())
   for slot in 0 .. 1:
-    let request = client.requestFor("rules", "private view", slot)
+    let request = client.requestFor(Sim(), phPress, "rules", "private view", slot)
     doAssert request.url == "http://127.0.0.1:9100/v1/messages"
     doAssert request.headers["X-Coworld-Player-Slot"] == $slot
     let body = parseJson(request.body)
     doAssert body["model"].getStr() == "anthropic/claude-haiku-5.5"
     doAssert not body.hasKey("anthropic_version")
-    doAssert not body.hasKey("output_config")
+    doAssert body["output_config"]["format"]["type"].getStr() == "json_schema"
   echo "hosted sidecar routing and seat attribution passed"
